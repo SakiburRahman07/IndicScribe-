@@ -26,7 +26,7 @@ def main() -> None:
         license_url="https://cvit.iiit.ac.in/research/projects/cvit-projects/indic-hw-data",
         citation="Dutta et al., IIIT-HW-Dev, 2018.",
         sample_type="word",
-        script="Devanagari",
+        script="devanagari",
         split_from_path=True,
     )
 

@@ -292,6 +292,12 @@ class GenericManifestAdapter:
 
     def _normalize_row(self, row: dict[str, Any], base: Path) -> dict[str, Any]:
         normalized = dict(row)
+        for key, value in list(normalized.items()):
+            if isinstance(value, str) and not value.strip():
+                if key == "split":
+                    normalized[key] = "unassigned"
+                elif key not in {"sample_id", "path", "dataset_id", "sample_type", "script"}:
+                    normalized[key] = None
         normalized.setdefault("dataset_id", self.config.dataset_id)
         normalized.setdefault("license", self.config.license)
         normalized.setdefault("source_uri", self.config.source_uri)

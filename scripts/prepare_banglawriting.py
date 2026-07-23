@@ -26,7 +26,8 @@ def main() -> None:
         license_url="https://data.mendeley.com/datasets/r43wkvdk4w/1",
         citation="BanglaWriting dataset, Mendeley Data, version 1.",
         sample_type="page",
-        script="Bengali",
+        script="bengali",
+        annotation_format="banglawriting_labelme",
     )
 
 

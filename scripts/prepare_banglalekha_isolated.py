@@ -26,7 +26,7 @@ def main() -> None:
         license_url="https://doi.org/10.1016/j.dib.2017.03.035",
         citation="Biswas et al., BanglaLekha-Isolated, Data in Brief 12 (2017).",
         sample_type="character",
-        script="Bengali",
+        script="bengali",
     )
 
 
