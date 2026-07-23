@@ -35,7 +35,13 @@ def _tiny_images() -> tuple[np.ndarray, np.ndarray]:
 
 def test_compact_script_cnn_training_checkpoint(tmp_path: Path) -> None:
     left, right = _tiny_images()
-    classifier = TorchScriptClassifier(epochs=1, batch_size=2, seed=3)
+    progress: list[tuple[str, dict[str, object]]] = []
+    classifier = TorchScriptClassifier(
+        epochs=1,
+        batch_size=2,
+        seed=3,
+        progress_callback=lambda event, values: progress.append((event, values)),
+    )
     classifier.fit(
         [left, right, left, right],
         [
@@ -52,6 +58,9 @@ def test_compact_script_cnn_training_checkpoint(tmp_path: Path) -> None:
     assert 0.5 <= temperature <= 3
     predictions = classifier.predict_batch([left, right], ["a", "b"])
     assert len(predictions) == 2
+    assert progress[-1][0] == "epoch"
+    assert progress[-1][1]["training_loss"] is not None
+    assert sum(event == "batch" for event, _ in progress) == 2
     assert all(abs(sum(item.probabilities.values()) - 1) < 1e-6 for item in predictions)
     checkpoint = tmp_path / "script.pt"
     classifier.save_checkpoint(checkpoint)
@@ -77,11 +86,13 @@ def test_tiny_crnn_training_checkpoint_round_trip(tmp_path: Path) -> None:
         tokenizer_mode="grapheme",
         seed=11,
     )
+    progress: list[tuple[str, dict[str, object]]] = []
     recognizer = CRNNCTCRecognizer(
         "tiny",
         (ScriptLabel.BENGALI, ScriptLabel.DEVANAGARI),
         tokenizer,
         config=config,
+        progress_callback=lambda event, values: progress.append((event, values)),
     )
     metadata = recognizer.fit(
         [(left, "ক"), (right, "ख"), (left, "ক"), (right, "ख")],
@@ -89,6 +100,8 @@ def test_tiny_crnn_training_checkpoint_round_trip(tmp_path: Path) -> None:
     )
     assert metadata["selection_split"] == "validation"
     assert not metadata["test_accessed"]
+    assert progress[-1][0] == "epoch"
+    assert progress[-1][1]["validation_grapheme_cer"] is not None
     predictions = recognizer.predict_batch([left, right], ["a", "b"])
     assert len(predictions) == 2
     checkpoint = tmp_path / "crnn.pt"

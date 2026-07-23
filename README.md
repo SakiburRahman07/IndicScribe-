@@ -83,6 +83,10 @@ result = IndicScribePipeline(config).run()
 print(result.report_path)
 ```
 
+For live aggregate progress in Python or a notebook, use
+`IndicScribePipeline(config, console_progress=True)`. The CLI equivalent is
+`indicscribe --verbose run --config <config>`.
+
 ## Canonical manifest
 
 Every sample has `sample_id`, `path`, `dataset_id`, `sample_type`, and

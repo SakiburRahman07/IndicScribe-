@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Literal
@@ -138,6 +138,7 @@ class CRNNCTCRecognizer:
         config: CRNNConfig | None = None,
         device: str = "cpu",
         precision: str = "float32",
+        progress_callback: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> None:
         torch = _torch()
         self.recognizer_id = recognizer_id
@@ -150,6 +151,7 @@ class CRNNCTCRecognizer:
             raise ValueError("CUDA was requested but is unavailable")
         self.device = torch.device(device)
         self.precision = precision
+        self.progress_callback = progress_callback
         self.model = CRNNNetwork.build(len(tokenizer.vocabulary), self.config).to(self.device)
         self.training_metadata: dict[str, Any] = {}
 
@@ -181,7 +183,7 @@ class CRNNCTCRecognizer:
             self.model.train()
             epoch_loss = 0.0
             batches = _batches(training, self.config.batch_size, self.config.seed + epoch)
-            for batch in batches:
+            for batch_index, batch in enumerate(batches, start=1):
                 inputs, widths, targets, target_lengths = self._collate(batch)
                 input_lengths = torch.tensor(
                     [_output_length(width) for width in widths],
@@ -222,6 +224,16 @@ class CRNNCTCRecognizer:
                 )
                 optimizer.step()
                 epoch_loss += float(loss.detach().cpu())
+                if self.progress_callback is not None:
+                    self.progress_callback(
+                        "batch",
+                        {
+                            "epoch": epoch + 1,
+                            "epochs": self.config.epochs,
+                            "completed": batch_index,
+                            "total": len(batches),
+                        },
+                    )
             validation_cer = self._validation_cer(validation_records)
             history.append(
                 {
@@ -239,7 +251,27 @@ class CRNNCTCRecognizer:
                 epochs_without_improvement = 0
             else:
                 epochs_without_improvement += 1
+            if self.progress_callback is not None:
+                self.progress_callback(
+                    "epoch",
+                    {
+                        "epoch": epoch + 1,
+                        "epochs": self.config.epochs,
+                        "training_loss": epoch_loss / max(len(batches), 1),
+                        "validation_grapheme_cer": validation_cer,
+                        "best_validation_grapheme_cer": best_cer,
+                        "learning_rate": self.config.learning_rate,
+                    },
+                )
             if epochs_without_improvement >= self.config.patience:
+                if self.progress_callback is not None:
+                    self.progress_callback(
+                        "early_stop",
+                        {
+                            "epoch": epoch + 1,
+                            "patience": self.config.patience,
+                        },
+                    )
                 break
         if best_state is None:
             raise RuntimeError("CRNN training did not produce a checkpoint")

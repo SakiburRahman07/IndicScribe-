@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import logging
 import platform
 import sys
 from pathlib import Path
@@ -40,6 +39,18 @@ def _emit_result(result: PipelineResult) -> None:
         typer.echo(f"bundle: {result.bundle_path}")
 
 
+def _emit_failure(error: BaseException, pipeline: IndicScribePipeline | None) -> None:
+    if pipeline is None:
+        typer.echo(f"IndicScribe error: {error}", err=True)
+        return
+    pipeline.log_failure(error)
+    typer.echo(
+        f"IndicScribe error: {type(error).__name__}. "
+        "See the RUN FAILED line and run.log for the failing stage.",
+        err=True,
+    )
+
+
 def _execute(
     config_path: Path,
     stage: str | None,
@@ -47,19 +58,18 @@ def _execute(
     *,
     resume: Path | None = None,
 ) -> None:
+    pipeline: IndicScribePipeline | None = None
     try:
         config = IndicScribeConfig.from_yaml(config_path)
-        if _VERBOSE:
-            logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-        pipeline = IndicScribePipeline(config)
+        pipeline = IndicScribePipeline(config, console_progress=_VERBOSE)
         result = (
             pipeline.resume(resume, command=command)
             if resume is not None
             else pipeline.run(command=command, through_stage=stage)
         )
         _emit_result(result)
-    except (IndicScribeError, ValueError, OSError) as error:
-        typer.echo(f"IndicScribe error: {error}", err=True)
+    except (IndicScribeError, ValueError, OSError, RuntimeError) as error:
+        _emit_failure(error, pipeline)
         raise typer.Exit(code=2) from error
 
 
@@ -222,29 +232,32 @@ def demo(
     config.output.root = output.expanduser().resolve()
     config.output.overlays = overlays
     config.report.title = "IndicScribe synthetic demonstration"
+    pipeline = IndicScribePipeline(config, console_progress=_VERBOSE)
     try:
-        result = IndicScribePipeline(config).run(
+        result = pipeline.run(
             command=["indicscribe", "demo", "--output", str(output)]
         )
         _emit_result(result)
-    except (IndicScribeError, ValueError, OSError) as error:
-        typer.echo(f"IndicScribe error: {error}", err=True)
+    except (IndicScribeError, ValueError, OSError, RuntimeError) as error:
+        _emit_failure(error, pipeline)
         raise typer.Exit(code=2) from error
 
 
 @app.command("reproduce-paper")
 def reproduce_paper(config: ConfigPath) -> None:
     """Run a strict paper profile; refuse missing data or provenance."""
+    pipeline: IndicScribePipeline | None = None
     try:
         resolved = IndicScribeConfig.from_yaml(config)
         if resolved.profile is not Profile.PAPER:
             raise ValueError("reproduce-paper requires profile: paper")
-        result = IndicScribePipeline(resolved).run(
+        pipeline = IndicScribePipeline(resolved, console_progress=_VERBOSE)
+        result = pipeline.run(
             command=["indicscribe", "reproduce-paper", "--config", str(config)]
         )
         _emit_result(result)
-    except (IndicScribeError, ValueError, OSError) as error:
-        typer.echo(f"IndicScribe error: {error}", err=True)
+    except (IndicScribeError, ValueError, OSError, RuntimeError) as error:
+        _emit_failure(error, pipeline)
         raise typer.Exit(code=2) from error
 
 

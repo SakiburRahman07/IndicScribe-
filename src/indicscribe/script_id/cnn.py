@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -94,6 +94,7 @@ class TorchScriptClassifier:
         batch_size: int = 8,
         learning_rate: float = 1e-3,
         seed: int = 1729,
+        progress_callback: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> None:
         torch = _torch()
         if device == "cuda" and not torch.cuda.is_available():
@@ -103,6 +104,7 @@ class TorchScriptClassifier:
         self.batch_size = batch_size
         self.learning_rate = learning_rate
         self.seed = seed
+        self.progress_callback = progress_callback
         self.model = CompactScriptCNN.build(len(self.classes)).to(self.device)
         self.temperature = 1.0
 
@@ -135,14 +137,36 @@ class TorchScriptClassifier:
         optimizer = torch.optim.AdamW(self.model.parameters(), lr=self.learning_rate)
         criterion = torch.nn.CrossEntropyLoss()
         self.model.train()
-        for _ in range(self.epochs):
-            for batch, target in loader:
+        for epoch in range(self.epochs):
+            epoch_loss = 0.0
+            for batch_index, (batch, target) in enumerate(loader, start=1):
                 optimizer.zero_grad(set_to_none=True)
                 logits = self.model(batch.to(self.device))
                 loss = criterion(logits, target.to(self.device))
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(self.model.parameters(), 5.0)
                 optimizer.step()
+                epoch_loss += float(loss.detach().cpu())
+                if self.progress_callback is not None:
+                    self.progress_callback(
+                        "batch",
+                        {
+                            "epoch": epoch + 1,
+                            "epochs": self.epochs,
+                            "completed": batch_index,
+                            "total": len(loader),
+                        },
+                    )
+            if self.progress_callback is not None:
+                self.progress_callback(
+                    "epoch",
+                    {
+                        "epoch": epoch + 1,
+                        "epochs": self.epochs,
+                        "training_loss": epoch_loss / max(len(loader), 1),
+                        "learning_rate": self.learning_rate,
+                    },
+                )
 
     def predict_batch(
         self,

@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import time
 import zipfile
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
@@ -200,8 +202,14 @@ class IndicScribePipeline:
         "report": ("recognition_metrics.json", "routing_metrics.json", "robustness_metrics.json"),
     }
 
-    def __init__(self, config: IndicScribeConfig) -> None:
+    def __init__(
+        self,
+        config: IndicScribeConfig,
+        *,
+        console_progress: bool = False,
+    ) -> None:
         self.config = config
+        self.console_progress = console_progress
         self.project_root = (
             config.config_path.parent.parent
             if config.config_path is not None and config.config_path.parent.name == "configs"
@@ -215,6 +223,12 @@ class IndicScribePipeline:
             "Paper-grade multi-seed statistical comparisons: NOT RUN.",
         ]
         self._resume_dir: Path | None = None
+        self._logger: logging.Logger | None = None
+        self._run_dir: Path | None = None
+        self._run_wall_start: float | None = None
+        self._current_stage: str | None = None
+        self._stage_wall_start: dict[str, float] = {}
+        self._progress_buckets: dict[str, int] = {}
 
     def run(
         self,
@@ -228,9 +242,19 @@ class IndicScribePipeline:
         started = utc_now()
         wall_start = time.perf_counter()
         run_dir = self._prepare_run_dir()
+        self._run_dir = run_dir
+        self._run_wall_start = wall_start
         logger = self._configure_logging(run_dir)
-        logger.info("IndicScribe %s run started", self.config.profile.value)
+        logger.info(
+            "RUN START | profile=%s | config=%s | seed=%d | device=%s | output=%s",
+            self.config.profile.value,
+            self.config.config_hash[:12],
+            self.config.seed,
+            self._runtime_device_summary(),
+            run_dir,
+        )
         self._write_resolved_config(run_dir)
+        self._start_stage("ingest")
         if self.config.profile is Profile.DEMO:
             raw_records, records, capability = generate_demo_dataset(
                 run_dir / "synthetic_source",
@@ -256,11 +280,20 @@ class IndicScribePipeline:
                 ]
             validation_roots = self.config.data.data_roots or fallback_roots
         self._write_raw_import(raw_records, run_dir / "raw_import.parquet")
+        logger.info(
+            "Dataset summary | dataset=%s | records=%d | granularities=%s",
+            capability.dataset_id,
+            len(records),
+            ",".join(item.value for item in capability.granularities),
+        )
         self._write_stage(run_dir, "ingest", ["raw_import.parquet"], {"records": len(records)})
         if through_stage == "ingest":
             return self._partial_result(run_dir, through_stage)
+        self._start_stage("validate")
         validator = ManifestValidator([root for root in validation_roots if root is not None])
         validation = validator.validate_or_raise(records, run_dir / "manifest_validation.json")
+        if validation["warnings"]:
+            logger.warning("Validation completed with %d warning(s)", len(validation["warnings"]))
         if self.config.profile is Profile.PAPER and validation["warnings"]:
             first = validation["warnings"][0]
             raise ConfigurationError(
@@ -269,6 +302,7 @@ class IndicScribePipeline:
         self._write_stage(run_dir, "validate", ["manifest_validation.json"], validation)
         if through_stage == "validate":
             return self._partial_result(run_dir, through_stage)
+        self._start_stage("split")
         hashes = self._page_hashes(records)
         split_result = assign_group_splits(
             records,
@@ -277,6 +311,7 @@ class IndicScribePipeline:
             perceptual_hashes=hashes,
         )
         records = split_result.records
+        logger.info("Partition counts | %s", self._format_counts(split_result.report["actual_counts"]))
         if self.config.profile is Profile.PAPER:
             empty_partitions = [
                 name for name, count in split_result.report["actual_counts"].items() if count == 0
@@ -302,6 +337,7 @@ class IndicScribePipeline:
         if through_stage == "split":
             return self._partial_result(run_dir, through_stage)
 
+        self._start_stage("preprocess")
         images, qualities, transforms, preprocessing_rows = self._preprocess(records, run_dir)
         write_frame_atomic(
             pd.DataFrame(preprocessing_rows), run_dir / "preprocessing_index.parquet"
@@ -315,6 +351,7 @@ class IndicScribePipeline:
         if through_stage == "preprocess":
             return self._partial_result(run_dir, through_stage)
 
+        self._start_stage("train-script", detail="layout analysis and script classifier")
         layout_predictions, layout_summary, predicted_boxes = self._analyze_layout(
             records,
             images,
@@ -358,6 +395,7 @@ class IndicScribePipeline:
         if through_stage == "train-script":
             return self._partial_result(run_dir, through_stage)
 
+        self._start_stage("train-recognizer")
         recognizers, recognizer_metadata = self._train_recognizers(
             word_records,
             images,
@@ -376,6 +414,7 @@ class IndicScribePipeline:
         if through_stage == "train-recognizer":
             return self._partial_result(run_dir, through_stage)
 
+        self._start_stage("calibrate")
         calibrator, calibration_summary, sample_info, threshold = self._fit_calibration(
             word_records,
             images,
@@ -384,6 +423,12 @@ class IndicScribePipeline:
             recognizers,
         )
         atomic_write_json(run_dir / "calibration_metrics.json", calibration_summary)
+        logger.info(
+            "Calibration summary | method=%s | threshold=%.4f | fallback=%s",
+            calibration_summary.get("method", "unknown"),
+            threshold,
+            calibration_summary.get("fallback", False),
+        )
         self._write_stage(
             run_dir,
             "calibrate",
@@ -396,6 +441,7 @@ class IndicScribePipeline:
         if through_stage == "calibrate":
             return self._partial_result(run_dir, through_stage)
 
+        self._start_stage("infer")
         wrapped = {
             name: _CalibratedRecognizer(name, recognizer, calibrator, sample_info)
             for name, recognizer in recognizers.items()
@@ -457,7 +503,8 @@ class IndicScribePipeline:
             allowed={SplitName.TEST},
         )
         decisions: list[RoutingDecision] = []
-        for record in test_words:
+        self._progress("infer", "routing and OCR", 0, len(test_words))
+        for index, record in enumerate(test_words, start=1):
             probability = _relevant_script_probability(
                 script_by_id[record.sample_id], record.script
             )
@@ -513,6 +560,7 @@ class IndicScribePipeline:
                         )
                 decision = decision.model_copy(update={"prediction": prediction})
             decisions.append(decision)
+            self._progress("infer", "routing and OCR", index, len(test_words))
         self._write_routing(run_dir, decisions)
         self._write_ocr_predictions(run_dir, decisions, test_words)
         self._write_stage(
@@ -524,6 +572,7 @@ class IndicScribePipeline:
         if through_stage == "infer":
             return self._partial_result(run_dir, through_stage)
 
+        self._start_stage("evaluate")
         recognition_rows = self._per_sample_recognition_rows(decisions, test_words)
         recognition_summary = recognition_metrics(recognition_rows)
         atomic_write_json(run_dir / "recognition_metrics.json", recognition_summary)
@@ -604,6 +653,7 @@ class IndicScribePipeline:
         if through_stage == "evaluate":
             return self._partial_result(run_dir, through_stage)
 
+        self._start_stage("robustness")
         robustness_rows = self._robustness(
             test_words,
             images,
@@ -626,6 +676,7 @@ class IndicScribePipeline:
         if through_stage == "robustness":
             return self._partial_result(run_dir, through_stage)
 
+        self._start_stage("report", detail="exports, report, provenance, and bundle")
         export_samples = [
             record
             for record in records
@@ -719,7 +770,13 @@ class IndicScribePipeline:
             {"status": "complete"},
         )
         bundle_path = self._bundle(run_dir) if self.config.output.bundle_zip else None
-        logger.info("IndicScribe synthetic demo completed")
+        total_elapsed = time.perf_counter() - wall_start
+        logger.info(
+            "RUN COMPLETE | elapsed=%s | report=%s | bundle=%s",
+            self._format_duration(total_elapsed),
+            report_path,
+            bundle_path or "disabled",
+        )
         return PipelineResult(
             run_dir=run_dir,
             report_path=report_path,
@@ -818,6 +875,17 @@ class IndicScribePipeline:
             ) from error
         return "cuda" if torch.cuda.is_available() else "cpu"
 
+    def _runtime_device_summary(self) -> str:
+        if (
+            self.config.models.script_backend == "synthetic_template"
+            and self.config.models.recognizer_backend == "synthetic_template"
+        ):
+            return "cpu (synthetic template backends)"
+        try:
+            return self._model_device()
+        except OptionalDependencyError:
+            return "unavailable (install the ml extra)"
+
     def _tokenizer_from_checkpoint(self, path: Path) -> CTCTokenizer:
         metadata_path = path.with_suffix(path.suffix + ".json")
         if not metadata_path.is_file():
@@ -857,11 +925,137 @@ class IndicScribePipeline:
         logger = logging.getLogger(f"indicscribe.{id(self)}")
         logger.setLevel(logging.INFO)
         logger.handlers.clear()
-        handler = logging.FileHandler(run_dir / "run.log", encoding="utf-8")
-        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-        logger.addHandler(handler)
+        file_handler = logging.FileHandler(run_dir / "run.log", encoding="utf-8")
+        file_handler.setFormatter(
+            logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
+        )
+        logger.addHandler(file_handler)
+        if self.console_progress:
+            console_handler = logging.StreamHandler(sys.stdout)
+            console_handler.setFormatter(
+                logging.Formatter("%(asctime)s | %(message)s", datefmt="%H:%M:%S")
+            )
+            logger.addHandler(console_handler)
         logger.propagate = False
+        self._logger = logger
         return logger
+
+    @staticmethod
+    def _format_duration(seconds: float) -> str:
+        if seconds < 60:
+            return f"{seconds:.1f}s"
+        minutes, remainder = divmod(seconds, 60)
+        if minutes < 60:
+            return f"{int(minutes)}m {remainder:.0f}s"
+        hours, minutes = divmod(minutes, 60)
+        return f"{int(hours)}h {int(minutes)}m"
+
+    @staticmethod
+    def _format_counts(counts: dict[str, Any]) -> str:
+        return " | ".join(f"{name}={counts[name]}" for name in sorted(counts))
+
+    def _start_stage(self, stage: str, *, detail: str | None = None) -> None:
+        if self._logger is None:
+            return
+        self._current_stage = stage
+        self._stage_wall_start[stage] = time.perf_counter()
+        position = self.STAGES.index(stage) + 1
+        suffix = f" | {detail}" if detail else ""
+        self._logger.info(
+            "[%02d/%02d] START %s%s",
+            position,
+            len(self.STAGES),
+            stage,
+            suffix,
+        )
+
+    def _progress(
+        self,
+        stage: str,
+        activity: str,
+        completed: int,
+        total: int,
+    ) -> None:
+        if self._logger is None:
+            return
+        if total <= 0:
+            key = f"{stage}:{activity}"
+            if key not in self._progress_buckets:
+                self._progress_buckets[key] = 10
+                self._logger.info("%s | %s | no items", stage, activity)
+            return
+        completed = min(max(completed, 0), total)
+        bucket = min(10, (completed * 10) // total)
+        key = f"{stage}:{activity}"
+        previous = self._progress_buckets.get(key, -1)
+        if bucket <= previous and completed != total:
+            return
+        self._progress_buckets[key] = bucket
+        self._logger.info(
+            "%s | %s | %3d%% (%d/%d)",
+            stage,
+            activity,
+            round(completed * 100 / total),
+            completed,
+            total,
+        )
+
+    def _training_progress(self, model: str, event: str, values: dict[str, Any]) -> None:
+        if self._logger is None:
+            return
+        if event == "batch":
+            epoch = int(values["epoch"])
+            epochs = int(values["epochs"])
+            completed = int(values["completed"])
+            total = int(values["total"])
+            self._progress(
+                self._current_stage or "training",
+                f"{model} epoch {epoch}/{epochs} batches",
+                completed,
+                total,
+            )
+            return
+        if event == "epoch":
+            parts = [
+                f"epoch={int(values['epoch'])}/{int(values['epochs'])}",
+                f"loss={float(values['training_loss']):.6f}",
+            ]
+            if values.get("validation_grapheme_cer") is not None:
+                parts.append(
+                    f"validation_grapheme_cer={float(values['validation_grapheme_cer']):.6f}"
+                )
+            if values.get("best_validation_grapheme_cer") is not None:
+                parts.append(
+                    "best_validation_grapheme_cer="
+                    f"{float(values['best_validation_grapheme_cer']):.6f}"
+                )
+            parts.append(f"learning_rate={float(values['learning_rate']):.6g}")
+            self._logger.info("%s | %s", model, " | ".join(parts))
+            return
+        if event == "early_stop":
+            self._logger.info(
+                "%s | early stopping after epoch %d | patience=%d",
+                model,
+                int(values["epoch"]),
+                int(values["patience"]),
+            )
+
+    def log_failure(self, error: BaseException) -> None:
+        """Write one privacy-safe terminal failure message to console and run log."""
+        if self._logger is None:
+            return
+        elapsed = (
+            time.perf_counter() - self._run_wall_start
+            if self._run_wall_start is not None
+            else 0.0
+        )
+        self._logger.error(
+            "RUN FAILED | stage=%s | elapsed=%s | error=%s | log=%s",
+            self._current_stage or "startup",
+            self._format_duration(elapsed),
+            type(error).__name__,
+            (self._run_dir / "run.log") if self._run_dir is not None else "unavailable",
+        )
 
     def _write_resolved_config(self, run_dir: Path) -> None:
         atomic_write_text(
@@ -906,9 +1100,13 @@ class IndicScribePipeline:
         transforms: dict[str, Any] = {}
         rows: list[dict[str, Any]] = []
         cache_dir = run_dir / "cache" / "preprocessed"
-        for record in records:
-            if record.sample_type not in {SampleType.PAGE, SampleType.WORD}:
-                continue
+        eligible = [
+            record
+            for record in records
+            if record.sample_type in {SampleType.PAGE, SampleType.WORD}
+        ]
+        self._progress("preprocess", "images", 0, len(eligible))
+        for index, record in enumerate(eligible, start=1):
             source = cv2.imread(str(record.path), cv2.IMREAD_GRAYSCALE)
             if source is None:
                 raise ValueError(f"Could not decode {record.path}")
@@ -933,6 +1131,7 @@ class IndicScribePipeline:
                     **processed.quality.model_dump(mode="json"),
                 }
             )
+            self._progress("preprocess", "images", index, len(eligible))
         return images, qualities, transforms, rows
 
     def _analyze_layout(
@@ -946,11 +1145,13 @@ class IndicScribePipeline:
         output_rows: list[dict[str, Any]] = []
         per_page: dict[str, Any] = {}
         predicted_boxes: dict[str, list[BBox]] = {}
-        for page in [
+        pages = [
             record
             for record in records
             if record.sample_type is SampleType.PAGE and record.split is SplitName.TEST
-        ]:
+        ]
+        self._progress("train-script", "layout pages", 0, len(pages))
+        for index, page in enumerate(pages, start=1):
             predictions = segmenter.analyze(images[page.sample_id], page.sample_id)
             mapped_predictions = [
                 prediction.model_copy(
@@ -984,6 +1185,7 @@ class IndicScribePipeline:
                 }
                 for prediction in mapped_predictions
             )
+            self._progress("train-script", "layout pages", index, len(pages))
         aggregate: dict[str, Any] = {
             "evaluated_pages": len(per_page),
             "per_page": per_page,
@@ -1037,6 +1239,11 @@ class IndicScribePipeline:
                 batch_size=self.config.models.batch_size,
                 learning_rate=self.config.models.learning_rate,
                 seed=self.config.seed,
+                progress_callback=lambda event, values: self._training_progress(
+                    "script-cnn",
+                    event,
+                    values,
+                ),
             )
             checkpoint_path = run_dir / "checkpoints" / "script_classifier.pt"
         else:
@@ -1327,6 +1534,7 @@ class IndicScribePipeline:
                     ),
                     device=self._model_device(),
                     precision=self.config.models.precision,
+                    progress_callback=partial(self._training_progress, f"crnn-{name}"),
                 )
                 checkpoint_path = run_dir / "checkpoints" / f"{name}_recognizer.pt"
             else:
@@ -1540,7 +1748,11 @@ class IndicScribePipeline:
         records: list[CanonicalSample],
     ) -> list[dict[str, Any]]:
         rows = []
-        for decision, record in zip(decisions, records, strict=True):
+        self._progress("evaluate", "per-sample metrics", 0, len(records))
+        for index, (decision, record) in enumerate(
+            zip(decisions, records, strict=True),
+            start=1,
+        ):
             if record.transcription_raw is None:
                 continue
             prediction = decision.prediction
@@ -1569,6 +1781,7 @@ class IndicScribePipeline:
                     "substitutions": metrics["substitutions"],
                 }
             )
+            self._progress("evaluate", "per-sample metrics", index, len(records))
         return rows
 
     def _privacy_safe_rows(
@@ -1806,6 +2019,13 @@ class IndicScribePipeline:
         ]
         rows: list[dict[str, Any]] = []
         preprocessor = ImagePreprocessor(self.config.preprocessing)
+        total = (
+            len(self.config.robustness.degradations)
+            * len(self.config.robustness.severities)
+            * len(transcribed)
+        )
+        completed = 0
+        self._progress("robustness", "degraded samples", completed, total)
         for degradation_name in self.config.robustness.degradations:
             by_severity: dict[int, list[float]] = defaultdict(list)
             by_abstention: dict[int, list[float]] = defaultdict(list)
@@ -1836,6 +2056,8 @@ class IndicScribePipeline:
                     )["error_rate"]
                     by_severity[severity].append(float(loss))
                     by_abstention[severity].append(float(decision.action is RouteAction.ABSTAIN))
+                    completed += 1
+                    self._progress("robustness", "degraded samples", completed, total)
             baseline = float(np.mean(by_severity.get(0, [0.0])))
             for severity in self.config.robustness.severities:
                 absolute = float(np.mean(by_severity[severity]))
@@ -1922,6 +2144,30 @@ class IndicScribePipeline:
                 "completed_at": utc_now(),
             },
         )
+        if self._logger is not None:
+            position = self.STAGES.index(stage) + 1
+            elapsed = time.perf_counter() - self._stage_wall_start.get(stage, time.perf_counter())
+            summary = ""
+            if stage == "ingest":
+                summary = f" | records={metadata.get('records', 0)}"
+            elif stage == "split" and isinstance(metadata.get("actual_counts"), dict):
+                summary = f" | {self._format_counts(metadata['actual_counts'])}"
+            elif stage == "preprocess":
+                summary = f" | processed={metadata.get('processed_samples', 0)}"
+            elif stage == "infer":
+                summary = f" | test_samples={metadata.get('test_samples', 0)}"
+            elif stage == "robustness":
+                summary = f" | rows={metadata.get('rows', 0)}"
+            artifact_names = ",".join(Path(item).name for item in artifacts) or "none"
+            self._logger.info(
+                "[%02d/%02d] DONE  %s | elapsed=%s | artifacts=%s%s",
+                position,
+                len(self.STAGES),
+                stage,
+                self._format_duration(elapsed),
+                artifact_names,
+                summary,
+            )
 
     def _partial_result(self, run_dir: Path, stage: str | None) -> PipelineResult:
         status_path = run_dir / "partial_status.json"
