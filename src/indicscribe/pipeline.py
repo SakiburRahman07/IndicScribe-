@@ -1476,18 +1476,43 @@ class IndicScribePipeline:
                 purpose="model selection",
                 allowed={SplitName.VALIDATION},
             )
-        definitions = {
-            "bengali": (ScriptLabel.BENGALI,),
-            "devanagari": (ScriptLabel.DEVANAGARI,),
-            "joint": (ScriptLabel.BENGALI, ScriptLabel.DEVANAGARI),
-        }
-        recognizers: dict[str, Recognizer] = {}
-        metadata: dict[str, Any] = {}
         checkpoint_sources = {
             "bengali": self.config.models.bengali_checkpoint,
             "devanagari": self.config.models.devanagari_checkpoint,
             "joint": self.config.models.joint_checkpoint,
         }
+        observed_scripts = {record.script for record in [*train, *validation]}
+        definitions: dict[str, tuple[ScriptLabel, ...]] = {}
+        if (
+            ScriptLabel.BENGALI in observed_scripts
+            or checkpoint_sources["bengali"] is not None
+        ):
+            definitions["bengali"] = (ScriptLabel.BENGALI,)
+        if (
+            ScriptLabel.DEVANAGARI in observed_scripts
+            or checkpoint_sources["devanagari"] is not None
+        ):
+            definitions["devanagari"] = (ScriptLabel.DEVANAGARI,)
+        if (
+            {
+                ScriptLabel.BENGALI,
+                ScriptLabel.DEVANAGARI,
+            }.issubset(observed_scripts)
+            or checkpoint_sources["joint"] is not None
+        ):
+            definitions["joint"] = (
+                ScriptLabel.BENGALI,
+                ScriptLabel.DEVANAGARI,
+            )
+        if self._logger is not None:
+            self._logger.info(
+                "Recognizer plan | models=%s | train_samples=%d | validation_samples=%d",
+                ",".join(definitions),
+                len(train),
+                len(validation),
+            )
+        recognizers: dict[str, Recognizer] = {}
+        metadata: dict[str, Any] = {}
         for name, scripts in definitions.items():
             train_records = [
                 (images[record.sample_id], record.transcription_raw or "")

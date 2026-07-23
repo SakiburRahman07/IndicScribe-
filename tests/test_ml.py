@@ -209,4 +209,4 @@ def test_quick_profile_wires_real_neural_backends(tmp_path: Path) -> None:
     result = IndicScribePipeline(config).run(through_stage="train-recognizer")
     assert result.status == "completed_through_train-recognizer"
     assert (result.run_dir / "checkpoints" / "bengali_recognizer.pt").is_file()
-    assert (result.run_dir / "checkpoints" / "joint_recognizer.pt").is_file()
+    assert not (result.run_dir / "checkpoints" / "joint_recognizer.pt").exists()
