@@ -1,0 +1,78 @@
+schema_version: "1.0"
+profile: demo
+seed: 1729
+deterministic: true
+data:
+  adapter: generic
+  dataset_id: synthetic_demo
+  dataset_version: generated
+  license: generated synthetic fixture
+split:
+  train: 0.70
+  validation: 0.10
+  calibration: 0.10
+  test: 0.10
+  seed: 1729
+  near_duplicate_hamming: 4
+  require_group_identity: false
+preprocessing:
+  enabled: true
+  grayscale: true
+  illumination_correction: true
+  contrast_normalization: true
+  denoise: true
+  binarization: otsu
+  detect_page_boundary: false
+  deskew: true
+  perspective_correction: false
+  target_height: 64
+  max_width: 1024
+  padding: 8
+layout:
+  enabled: true
+  min_component_area: 12
+  line_kernel_ratio: 0.025
+  word_kernel_ratio: 0.008
+  iou_thresholds: [0.5, 0.75]
+models:
+  script_backend: synthetic_template
+  recognizer_backend: synthetic_template
+  device: cpu
+  precision: float32
+  tokenizer: grapheme
+  epochs: 3
+  batch_size: 8
+  learning_rate: 0.001
+  beam_search: false
+  deterministic: true
+calibration:
+  method: logistic
+  correctness_event: exact
+  cer_threshold: 0.10
+  minimum_samples: 6
+  target_risk: 0.20
+router:
+  script_threshold: 0.60
+  ambiguity_margin: 0.12
+  abstain_threshold: 0.35
+  quality_threshold: 0.05
+  allow_multi_model: true
+  allow_joint: true
+  target_risk: 0.20
+output:
+  root: ../outputs
+  overlays: true
+  gallery: false
+  max_gallery_size: 12
+  hocr: true
+  searchable_pdf: false
+  bundle_zip: true
+robustness:
+  enabled: true
+  degradations: [gaussian_blur, noise, rotation, low_contrast]
+  severities: [0, 1, 2, 3, 4]
+  seed: 2718
+report:
+  enabled: true
+  title: IndicScribe synthetic demonstration
+  include_qualitative_gallery: false

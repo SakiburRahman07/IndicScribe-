@@ -1,0 +1,22 @@
+schema_version: "1.0"
+name: primary_recognition_and_selective_prediction
+status: not_run
+datasets: [banglawriting, iiit_hw_dev]
+primary_endpoints:
+  - nfc_grapheme_cer
+  - aurc
+grouping_unit_priority: [writer_id, source_document_id, page_id]
+splits: [train, validation, calibration, test]
+confidence_interval:
+  method: group_bootstrap
+  iterations: 10000
+  confidence: 0.95
+multiple_comparison_correction: holm
+paired_modes:
+  A: {crop: oracle, routing: oracle, postprocessing: false}
+  B: {crop: predicted, routing: oracle, postprocessing: false}
+  C: {crop: oracle, routing: predicted, postprocessing: false}
+  D: {crop: predicted, routing: predicted, postprocessing: false}
+  E: {crop: predicted, routing: predicted, postprocessing: true}
+results: null
+

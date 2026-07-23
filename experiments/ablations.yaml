@@ -1,0 +1,12 @@
+schema_version: "1.0"
+status: not_run
+comparisons:
+  - name: no_calibration
+    baseline: configs/paper.yaml
+    treatment: configs/ablation_no_calibration.yaml
+  - name: no_abstention
+    baseline: configs/paper.yaml
+    treatment: configs/ablation_no_abstention.yaml
+endpoints: [nfc_grapheme_cer, aurc, expected_calibration_error, review_load]
+results: null
+

@@ -1,0 +1,24 @@
+profile: quick
+data:
+  adapter: banglawriting
+  input_path: ../data/banglawriting/manifest.csv
+  data_roots: [../data/banglawriting]
+  dataset_id: banglawriting
+  dataset_version: "1"
+  source_uri: https://data.mendeley.com/datasets/r43wkvdk4w/1
+  license: CC BY-NC 3.0
+  citation: 10.17632/r43wkvdk4w.1
+  accepted_license: false
+split:
+  require_group_identity: true
+models:
+  script_backend: compact_cnn
+  recognizer_backend: crnn_ctc
+output:
+  root: ../outputs/banglawriting
+  overlays: false
+  gallery: false
+robustness:
+  enabled: true
+report:
+  title: BanglaWriting local evaluation

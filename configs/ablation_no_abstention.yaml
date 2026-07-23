@@ -1,0 +1,21 @@
+profile: quick
+data:
+  adapter: generic
+  input_path: ../data/routing/canonical_manifest.parquet
+  data_roots: [../data/routing]
+  dataset_id: routing_ablation
+  license: VERIFY SOURCE DATASET TERMS
+models:
+  script_backend: compact_cnn
+  recognizer_backend: crnn_ctc
+router:
+  abstain_threshold: 0.0
+  quality_threshold: 0.0
+output:
+  root: ../outputs/ablation_no_abstention
+  overlays: false
+  gallery: false
+robustness:
+  enabled: false
+report:
+  title: Ablation — no abstention

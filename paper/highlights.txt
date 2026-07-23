@@ -1,0 +1,6 @@
+IndicScribe enforces writer/document/page-safe four-way OCR partitions.
+It evaluates Bengali and Devanagari OCR with Unicode grapheme-aware metrics.
+Calibrated routing supports transparent model choice, abstention, and AURC.
+Every result is traceable to hashed artifacts and a partition-access ledger.
+A network-free synthetic demo validates software without benchmark claims.
+

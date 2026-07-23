@@ -1,0 +1,36 @@
+schema_version: "1.0"
+profile: quick
+seed: 1729
+data:
+  adapter: generic
+  input_path: ../data/local_quick/manifest.jsonl
+  data_roots: [../data/local_quick]
+  dataset_id: local_quick
+  dataset_version: user-supplied
+  license: USER MUST SPECIFY
+  accepted_license: false
+split:
+  train: 0.70
+  validation: 0.10
+  calibration: 0.10
+  test: 0.10
+  seed: 1729
+models:
+  script_backend: compact_cnn
+  recognizer_backend: crnn_ctc
+  device: auto
+  precision: float32
+  tokenizer: grapheme
+  epochs: 2
+  batch_size: 8
+  learning_rate: 0.001
+output:
+  root: ../outputs/quick
+  overlays: false
+  gallery: false
+  hocr: true
+  searchable_pdf: false
+robustness:
+  enabled: false
+report:
+  title: IndicScribe quick profile

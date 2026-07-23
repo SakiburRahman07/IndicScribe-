@@ -1,0 +1,24 @@
+profile: quick
+data:
+  adapter: iiit_hw_dev
+  input_path: ../data/iiit_hw_dev/manifest.csv
+  data_roots: [../data/iiit_hw_dev]
+  dataset_id: iiit_hw_dev
+  dataset_version: official-local
+  source_uri: https://cvit.iiit.ac.in/research/projects/cvit-projects/indic-hw-data
+  license: VERIFY CURRENT OFFICIAL TERMS
+  accepted_license: false
+  lock_official_splits: true
+split:
+  require_group_identity: false
+models:
+  script_backend: compact_cnn
+  recognizer_backend: crnn_ctc
+output:
+  root: ../outputs/iiit_hw_dev
+  overlays: false
+  gallery: false
+robustness:
+  enabled: true
+report:
+  title: IIIT-HW-Dev local word-recognition evaluation

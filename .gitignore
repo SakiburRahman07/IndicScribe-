@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+.venv/
+.tmp-wheel-check-*/
+
+# Local data, checkpoints, and generated evidence
+/data/
+/checkpoints/
+/outputs/
+*.zip
+
+# Secrets and editor state
+.env
+.id_key
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

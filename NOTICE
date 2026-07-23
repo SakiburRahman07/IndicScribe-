@@ -1,0 +1,11 @@
+IndicScribe
+Copyright 2026 IndicScribe contributors
+
+This product includes Noto Sans Bengali v3.011 and Noto Sans Devanagari
+v2.006 font software from the Noto Project Authors. The font files are
+distributed under the SIL Open Font License, Version 1.1, reproduced at
+src/indicscribe/demo/assets/OFL.txt.
+
+Datasets, user-provided handwriting, pretrained weights, and third-party
+models are not distributed by IndicScribe and retain their own licenses.
+The Apache-2.0 license for IndicScribe code does not relicense those works.

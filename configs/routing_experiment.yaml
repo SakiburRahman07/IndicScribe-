@@ -1,0 +1,33 @@
+profile: quick
+data:
+  adapter: generic
+  input_path: ../data/routing/canonical_manifest.parquet
+  data_roots: [../data/routing]
+  dataset_id: bengali_devanagari_routing
+  dataset_version: frozen-local
+  license: VERIFY SOURCE DATASET TERMS
+  accepted_license: false
+split:
+  require_group_identity: true
+models:
+  script_backend: compact_cnn
+  recognizer_backend: crnn_ctc
+calibration:
+  method: logistic
+  correctness_event: exact
+  minimum_samples: 50
+  target_risk: 0.10
+router:
+  script_threshold: 0.80
+  ambiguity_margin: 0.10
+  abstain_threshold: 0.70
+  allow_multi_model: true
+  allow_joint: true
+output:
+  root: ../outputs/routing_experiment
+  overlays: false
+  gallery: false
+robustness:
+  enabled: false
+report:
+  title: IndicScribe routing experiment

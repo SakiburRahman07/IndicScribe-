@@ -1,0 +1,56 @@
+schema_version: "1.0"
+profile: paper
+seed: 1729
+data:
+  adapter: generic
+  input_path: ../data/paper/canonical_manifest.parquet
+  data_roots: [../data/paper]
+  dataset_id: paper_combined
+  dataset_version: frozen-local
+  source_uri: local-only
+  license: VERIFY EACH DATASET IN dataset_catalog.json
+  paper_grade: true
+  lock_official_splits: true
+  accepted_license: true
+split:
+  train: 0.70
+  validation: 0.10
+  calibration: 0.10
+  test: 0.10
+  seed: 1729
+  near_duplicate_hamming: 4
+  require_group_identity: true
+models:
+  script_backend: compact_cnn
+  recognizer_backend: crnn_ctc
+  device: auto
+  precision: float32
+  tokenizer: grapheme
+  epochs: 30
+  batch_size: 32
+  learning_rate: 0.001
+calibration:
+  method: logistic
+  correctness_event: exact
+  minimum_samples: 100
+  target_risk: 0.10
+router:
+  script_threshold: 0.80
+  ambiguity_margin: 0.10
+  abstain_threshold: 0.70
+  quality_threshold: 0.15
+  allow_multi_model: true
+  allow_joint: true
+  target_risk: 0.10
+output:
+  root: ../outputs/paper
+  overlays: false
+  gallery: false
+  hocr: true
+  searchable_pdf: false
+robustness:
+  enabled: true
+  degradations: [gaussian_blur, motion_blur, noise, low_resolution, jpeg, rotation, perspective, brightness, low_contrast, shadow, fading, clipping]
+  severities: [0, 1, 2, 3, 4]
+report:
+  title: IndicScribe paper evaluation

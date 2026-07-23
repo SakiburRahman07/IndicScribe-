@@ -1,0 +1,18 @@
+{
+  "software_name": "IndicScribe",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "languages": ["Python"],
+  "platforms": ["Linux", "Windows", "macOS"],
+  "repository": "TO_BE_ASSIGNED",
+  "archive_doi": "TO_BE_ASSIGNED",
+  "keywords": [
+    "handwritten OCR",
+    "Bengali",
+    "Devanagari",
+    "selective prediction",
+    "reproducible research"
+  ],
+  "empirical_status": "synthetic demo verified; licensed real-data experiments not run"
+}
+

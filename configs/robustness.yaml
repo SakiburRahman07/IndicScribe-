@@ -1,0 +1,23 @@
+profile: quick
+data:
+  adapter: generic
+  input_path: ../data/robustness/canonical_manifest.parquet
+  data_roots: [../data/robustness]
+  dataset_id: robustness_local
+  dataset_version: frozen-local
+  license: VERIFY SOURCE DATASET TERMS
+  accepted_license: false
+models:
+  script_backend: compact_cnn
+  recognizer_backend: crnn_ctc
+output:
+  root: ../outputs/robustness
+  overlays: false
+  gallery: false
+robustness:
+  enabled: true
+  degradations: [gaussian_blur, motion_blur, noise, low_resolution, jpeg, rotation, perspective, brightness, low_contrast, shadow, fading, clipping]
+  severities: [0, 1, 2, 3, 4]
+  seed: 2718
+report:
+  title: IndicScribe controlled robustness

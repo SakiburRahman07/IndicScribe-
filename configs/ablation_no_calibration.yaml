@@ -1,0 +1,23 @@
+profile: quick
+data:
+  adapter: generic
+  input_path: ../data/routing/canonical_manifest.parquet
+  data_roots: [../data/routing]
+  dataset_id: routing_ablation
+  license: VERIFY SOURCE DATASET TERMS
+models:
+  script_backend: compact_cnn
+  recognizer_backend: crnn_ctc
+calibration:
+  method: none
+  minimum_samples: 6
+router:
+  abstain_threshold: 0.0
+output:
+  root: ../outputs/ablation_no_calibration
+  overlays: false
+  gallery: false
+robustness:
+  enabled: false
+report:
+  title: Ablation — no confidence calibration

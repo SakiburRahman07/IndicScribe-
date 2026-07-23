@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use IndicScribe, cite the software release and the datasets you used."
+title: "IndicScribe: A Reproducible, Script-Aware Pipeline for Handwritten Bengali and Devanagari OCR"
+type: software
+version: 0.1.0
+date-released: 2026-07-23
+license: Apache-2.0
+authors:
+  - family-names: "IndicScribe contributors"
+repository-code: "https://github.com/<GITHUB_USERNAME>/indicscribe"
+abstract: >-
+  Research software for provenance-aware data ingestion, protected-group
+  splitting, document preprocessing, layout analysis, script routing,
+  sequence recognition, calibration, selective prediction, and
+  Unicode/grapheme-aware evaluation for Bengali and Devanagari handwriting.
+keywords:
+  - OCR
+  - handwriting recognition
+  - Bengali
+  - Devanagari
+  - selective prediction

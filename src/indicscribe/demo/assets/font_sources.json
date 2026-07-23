@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0",
+  "fonts": [
+    {
+      "archive_sha256": "2aca24bf71665e66c32e14862ee58857dd8b8b07b6321ec7c96f3121ad6683b1",
+      "archive_url": "https://github.com/notofonts/bengali/releases/download/NotoSansBengali-v3.011/NotoSansBengali-v3.011.zip",
+      "file": "NotoSansBengali-Regular.ttf",
+      "file_sha256": "67e3584988627749e701ef833e9cb1964cd17343867294cb833d3ffe2e23279f",
+      "license": "SIL Open Font License 1.1",
+      "release": "NotoSansBengali-v3.011",
+      "source_commit": "85d8039"
+    },
+    {
+      "archive_sha256": "4c582c103f0a42836338df07148b23a0aa080cce8393ddc4364af87eb22ebd85",
+      "archive_url": "https://github.com/notofonts/devanagari/releases/download/NotoSansDevanagari-v2.006/NotoSansDevanagari-v2.006.zip",
+      "file": "NotoSansDevanagari-Regular.ttf",
+      "file_sha256": "da2d2135e978c6f68852cfd8201c3a067df1acf73232fe80c58f89e6302ee6e8",
+      "license": "SIL Open Font License 1.1",
+      "release": "NotoSansDevanagari-v2.006",
+      "source_commit": "bb8d256"
+    }
+  ],
+  "license_file": {
+    "file": "OFL.txt",
+    "sha256": "754f0e221aa7d5a915489f3bf1f20fe53ddc35ab2834a4d91656d78f9622de70"
+  }
+}

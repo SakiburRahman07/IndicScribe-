@@ -1,0 +1,17 @@
+name: Feature request
+description: Propose a research-software improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Research need
+    validations:
+      required: true
+  - type: textarea
+    id: contract
+    attributes:
+      label: Proposed interface and evidence
+      description: Include data, licensing, reproducibility, and evaluation implications.
+
