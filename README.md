@@ -52,7 +52,7 @@ Every synthetic summary is labeled:
 
 > **SYNTHETIC DEMO — NOT A SCIENTIFIC BENCHMARK**
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/%3CGITHUB_USERNAME%3E/indicscribe/blob/main/notebooks/IndicScribe_Colab.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/SakiburRahman07/IndicScribe-/blob/main/notebooks/IndicScribe_Colab.ipynb)
 
 ## Installation profiles
 
