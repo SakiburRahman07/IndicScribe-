@@ -70,6 +70,12 @@ def _output_length(width: int) -> int:
     return max(1, width // 4)
 
 
+def _stable_log_probabilities(values: np.ndarray) -> np.ndarray:
+    """Promote AMP output and replace non-finite tails before CPU statistics."""
+    promoted = np.asarray(values, dtype=np.float64)
+    return np.nan_to_num(promoted, nan=-80.0, neginf=-80.0, posinf=0.0)
+
+
 class CRNNNetwork:
     """Factory for a width-preserving CNN + bidirectional LSTM."""
 
@@ -389,7 +395,9 @@ class CRNNCTCRecognizer:
         results: list[RecognitionPrediction] = []
         for batch_index, (sample_id, width) in enumerate(zip(sample_ids, widths, strict=True)):
             length = min(_output_length(width), logits.shape[0])
-            sequence = log_probabilities[:length, batch_index].cpu().numpy()
+            sequence = _stable_log_probabilities(
+                log_probabilities[:length, batch_index].cpu().numpy()
+            )
             greedy_identifiers = sequence.argmax(axis=1).tolist()
             if self.config.beam_search:
                 identifiers = prefix_beam_search(
@@ -402,7 +410,7 @@ class CRNNCTCRecognizer:
             raw = self.tokenizer.decode(identifiers, collapse_ctc=True)
             best_scores = sequence.max(axis=1)
             score = float(best_scores.mean()) if len(best_scores) else -math.inf
-            probabilities = np.exp(sequence)
+            probabilities = np.exp(np.clip(sequence, -80.0, 0.0))
             entropy = float(
                 np.mean(
                     -np.sum(

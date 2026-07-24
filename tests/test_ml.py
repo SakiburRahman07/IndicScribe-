@@ -16,6 +16,7 @@ from indicscribe.pipeline import IndicScribePipeline
 from indicscribe.recognition.crnn import (
     CRNNConfig,
     CRNNCTCRecognizer,
+    _stable_log_probabilities,
     prefix_beam_search,
 )
 from indicscribe.schemas import ScriptLabel
@@ -154,6 +155,22 @@ def test_prefix_beam_search_and_contract_errors() -> None:
             tokenizer,
             config=CRNNConfig(tokenizer_mode="codepoint"),
         )
+
+
+def test_amp_log_probability_statistics_remain_finite() -> None:
+    unstable = np.asarray(
+        [[0.0, -1000.0, np.nan], [-np.inf, -2.0, np.inf]],
+        dtype=np.float16,
+    )
+    stable = _stable_log_probabilities(unstable)
+    probabilities = np.exp(np.clip(stable, -80.0, 0.0))
+    entropy = -np.sum(
+        probabilities * np.log(np.clip(probabilities, 1e-12, 1.0)),
+        axis=1,
+    )
+    assert stable.dtype == np.float64
+    assert np.isfinite(stable).all()
+    assert np.isfinite(entropy).all()
 
 
 def test_quick_profile_wires_real_neural_backends(tmp_path: Path) -> None:
