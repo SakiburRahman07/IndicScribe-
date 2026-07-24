@@ -6,6 +6,7 @@ from __future__ import annotations
 import csv
 import json
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -25,6 +26,12 @@ from indicscribe.schemas import (
 from indicscribe.utils import canonical_json_bytes, sha256_bytes, sha256_file
 
 
+@lru_cache(maxsize=256)
+def _cached_source_hash(path: Path) -> str:
+    """Avoid hashing one manifest again for every imported row."""
+    return sha256_file(path)
+
+
 def _raw_record(
     dataset_id: str,
     source_format: str,
@@ -41,7 +48,7 @@ def _raw_record(
         source_file=source_file,
         row_locator=locator,
         payload_json=canonical_json_bytes(payload).decode("utf-8"),
-        source_hash=sha256_file(source_file),
+        source_hash=_cached_source_hash(source_file),
     )
 
 

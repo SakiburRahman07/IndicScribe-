@@ -56,11 +56,16 @@ def test_compact_script_cnn_training_checkpoint(tmp_path: Path) -> None:
         [ScriptLabel.BENGALI, ScriptLabel.DEVANAGARI],
     )
     assert 0.5 <= temperature <= 3
-    predictions = classifier.predict_batch([left, right], ["a", "b"])
-    assert len(predictions) == 2
-    assert progress[-1][0] == "epoch"
-    assert progress[-1][1]["training_loss"] is not None
+    predictions = classifier.predict_batch(
+        [left, right, left, right, left],
+        ["a", "b", "c", "d", "e"],
+    )
+    assert len(predictions) == 5
+    epoch_events = [values for event, values in progress if event == "epoch"]
+    assert epoch_events[-1]["training_loss"] is not None
     assert sum(event == "batch" for event, _ in progress) == 2
+    prediction_events = [values for event, values in progress if event == "predict_batch"]
+    assert [event["completed"] for event in prediction_events] == [1, 2, 3]
     assert all(abs(sum(item.probabilities.values()) - 1) < 1e-6 for item in predictions)
     checkpoint = tmp_path / "script.pt"
     classifier.save_checkpoint(checkpoint)
@@ -102,8 +107,10 @@ def test_tiny_crnn_training_checkpoint_round_trip(tmp_path: Path) -> None:
     assert not metadata["test_accessed"]
     assert progress[-1][0] == "epoch"
     assert progress[-1][1]["validation_grapheme_cer"] is not None
-    predictions = recognizer.predict_batch([left, right], ["a", "b"])
-    assert len(predictions) == 2
+    predictions = recognizer.predict_batch([left, right, left], ["a", "b", "c"])
+    assert len(predictions) == 3
+    prediction_events = [values for event, values in progress if event == "predict_batch"]
+    assert prediction_events[-1] == {"completed": 2, "total": 2}
     checkpoint = tmp_path / "crnn.pt"
     recognizer.save_checkpoint(checkpoint)
     saved = json.loads(checkpoint.with_suffix(".pt.json").read_text(encoding="utf-8"))

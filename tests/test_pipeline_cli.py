@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 import indicscribe.cli as cli_module
 from indicscribe import IndicScribeConfig, IndicScribePipeline
 from indicscribe.cli import app
+from indicscribe.data.manifest import read_canonical_manifest
 from indicscribe.exceptions import ConfigurationError
 from indicscribe.pipeline import PipelineResult
 
@@ -97,6 +98,20 @@ def test_resume_completed_run(completed_demo: tuple[IndicScribeConfig, object]) 
     changed.seed = 42
     with pytest.raises(ConfigurationError, match="hash"):
         IndicScribePipeline(changed).resume(result.run_dir)
+
+
+def test_completed_preprocessing_cache_can_be_reloaded(
+    completed_demo: tuple[IndicScribeConfig, object],
+) -> None:
+    config, result = completed_demo
+    records = read_canonical_manifest(result.run_dir / "canonical_manifest.parquet")
+    pipeline = IndicScribePipeline(config)
+    images, qualities, transforms, rows = pipeline._load_preprocessed_cache(
+        records,
+        result.run_dir / "preprocessing_index.parquet",
+    )
+    expected = sum(record.sample_type.value in {"page", "word"} for record in records)
+    assert len(images) == len(qualities) == len(transforms) == len(rows) == expected
 
 
 def test_cli_help_doctor_and_failure(tmp_path: Path) -> None:

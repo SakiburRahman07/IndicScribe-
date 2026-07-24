@@ -336,17 +336,54 @@ class CRNNCTCRecognizer:
         images: Sequence[np.ndarray],
         sample_ids: Sequence[str],
     ) -> list[RecognitionPrediction]:
-        torch = _torch()
         if len(images) != len(sample_ids):
             raise ValueError("images and sample_ids must have equal length")
         if not images:
             return []
+        results: list[RecognitionPrediction] = []
+        total_batches = (len(images) + self.config.batch_size - 1) // self.config.batch_size
+        for batch_index, start in enumerate(
+            range(0, len(images), self.config.batch_size),
+            start=1,
+        ):
+            stop = min(start + self.config.batch_size, len(images))
+            results.extend(
+                self._predict_chunk(
+                    images[start:stop],
+                    sample_ids[start:stop],
+                )
+            )
+            if self.progress_callback is not None:
+                self.progress_callback(
+                    "predict_batch",
+                    {
+                        "completed": batch_index,
+                        "total": total_batches,
+                    },
+                )
+        return results
+
+    def _predict_chunk(
+        self,
+        images: Sequence[np.ndarray],
+        sample_ids: Sequence[str],
+    ) -> list[RecognitionPrediction]:
+        torch = _torch()
         records = [(image, "") for image in images]
         inputs, widths, _, _ = self._collate(records)
         self.model.eval()
         start = time.perf_counter()
         with torch.inference_mode():
-            logits = self.model(inputs.to(self.device))
+            use_amp = (
+                self.device.type == "cuda"
+                and self.precision == "float16"
+            )
+            with torch.autocast(
+                device_type=self.device.type,
+                enabled=use_amp,
+                dtype=torch.float16 if use_amp else torch.float32,
+            ):
+                logits = self.model(inputs.to(self.device))
             log_probabilities = torch.nn.functional.log_softmax(logits, dim=2)
         elapsed = (time.perf_counter() - start) * 1000.0 / len(images)
         results: list[RecognitionPrediction] = []

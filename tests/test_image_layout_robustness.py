@@ -6,11 +6,13 @@ import cv2
 import numpy as np
 import pytest
 
-from indicscribe.config import LayoutConfig, PreprocessingConfig
+import indicscribe.pipeline as pipeline_module
+from indicscribe.config import IndicScribeConfig, LayoutConfig, PreprocessingConfig
 from indicscribe.layout import OpenCVLayoutAnalyzer, OpenCVWordSegmenter, crop_region
+from indicscribe.pipeline import IndicScribePipeline
 from indicscribe.preprocessing import ImagePreprocessor, map_bbox, perceptual_dhash
 from indicscribe.robustness import degrade
-from indicscribe.schemas import BBox
+from indicscribe.schemas import BBox, CanonicalSample
 
 
 @pytest.mark.parametrize("orientation", [1, 2, 3, 4, 5, 6, 7, 8, 99])
@@ -56,6 +58,27 @@ def test_preprocessing_modes_and_invalid_array(sample_image: Path) -> None:
     )
     with pytest.raises(ValueError, match="Input"):
         ImagePreprocessor(PreprocessingConfig()).process_array(np.zeros((4, 4, 2)))
+
+
+def test_pipeline_decodes_shared_page_once(
+    tmp_path: Path,
+    page_and_word: list[CanonicalSample],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = IndicScribeConfig()
+    config.preprocessing.detect_page_boundary = False
+    original = pipeline_module.cv2.imread
+    calls = 0
+
+    def counted(*args: object, **kwargs: object) -> np.ndarray | None:
+        nonlocal calls
+        calls += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline_module.cv2, "imread", counted)
+    pipeline = IndicScribePipeline(config)
+    pipeline._preprocess(page_and_word, tmp_path)
+    assert calls == 1
 
 
 def test_bbox_mapping_hash_and_crop(sample_image: Path) -> None:

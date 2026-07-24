@@ -81,6 +81,7 @@ from indicscribe.schemas import (
     BBox,
     CanonicalSample,
     DatasetCapability,
+    GeometryTransform,
     QualityMetrics,
     RawImportRecord,
     RecognitionPrediction,
@@ -133,6 +134,7 @@ class _CalibratedRecognizer:
         self.supported_scripts = base.supported_scripts
         self.preprocessing_contract = base.preprocessing_contract
         self.plugin_metadata = base.plugin_metadata
+        self._prediction_cache: dict[str, RecognitionPrediction] = {}
 
     def fit(self, records: Any, validation: Any) -> dict[str, Any]:
         return cast(dict[str, Any], self.base.fit(records, validation))
@@ -142,6 +144,8 @@ class _CalibratedRecognizer:
         images: Sequence[np.ndarray],
         sample_ids: Sequence[str],
     ) -> list[RecognitionPrediction]:
+        if all(sample_id in self._prediction_cache for sample_id in sample_ids):
+            return [self._prediction_cache[sample_id] for sample_id in sample_ids]
         predictions = self.base.predict_batch(images, sample_ids)
         updated: list[RecognitionPrediction] = []
         for prediction in predictions:
@@ -151,8 +155,18 @@ class _CalibratedRecognizer:
                 confidence = float(self.calibrator.predict_proba(feature[None, :])[0])
             else:
                 confidence = float(prediction.calibrated_confidence or 0.0)
-            updated.append(prediction.model_copy(update={"calibrated_confidence": confidence}))
+            calibrated = prediction.model_copy(update={"calibrated_confidence": confidence})
+            updated.append(calibrated)
+            self._prediction_cache[prediction.sample_id] = calibrated
         return updated
+
+    def prime_cache(
+        self,
+        images: Sequence[np.ndarray],
+        sample_ids: Sequence[str],
+    ) -> None:
+        """Populate calibrated predictions in bounded backend batches."""
+        self.predict_batch(images, sample_ids)
 
     def save_checkpoint(self, path: Path) -> None:
         self.base.save_checkpoint(path)
@@ -338,7 +352,14 @@ class IndicScribePipeline:
             return self._partial_result(run_dir, through_stage)
 
         self._start_stage("preprocess")
-        images, qualities, transforms, preprocessing_rows = self._preprocess(records, run_dir)
+        preprocessing_index = run_dir / "preprocessing_index.parquet"
+        if self._resume_dir is not None and preprocessing_index.is_file():
+            logger.info("Resume | loading completed preprocessing cache from %s", run_dir)
+            images, qualities, transforms, preprocessing_rows = (
+                self._load_preprocessed_cache(records, preprocessing_index)
+            )
+        else:
+            images, qualities, transforms, preprocessing_rows = self._preprocess(records, run_dir)
         write_frame_atomic(
             pd.DataFrame(preprocessing_rows), run_dir / "preprocessing_index.parquet"
         )
@@ -502,16 +523,28 @@ class IndicScribePipeline:
             purpose="one final evaluation after thresholds were frozen",
             allowed={SplitName.TEST},
         )
+        for record in test_words:
+            sample_info[record.sample_id] = (
+                _relevant_script_probability(
+                    script_by_id[record.sample_id],
+                    record.script,
+                ),
+                qualities[record.sample_id].composite,
+            )
+        if len(wrapped) == 1 and test_words:
+            only_name, only_recognizer = next(iter(wrapped.items()))
+            logger.info(
+                "Inference optimization | precomputing %d predictions with %s",
+                len(test_words),
+                only_name,
+            )
+            only_recognizer.prime_cache(
+                [images[record.sample_id] for record in test_words],
+                [record.sample_id for record in test_words],
+            )
         decisions: list[RoutingDecision] = []
         self._progress("infer", "routing and OCR", 0, len(test_words))
         for index, record in enumerate(test_words, start=1):
-            probability = _relevant_script_probability(
-                script_by_id[record.sample_id], record.script
-            )
-            sample_info[record.sample_id] = (
-                probability,
-                qualities[record.sample_id].composite,
-            )
             decision = router.route(
                 images[record.sample_id],
                 script_by_id[record.sample_id],
@@ -1003,6 +1036,14 @@ class IndicScribePipeline:
     def _training_progress(self, model: str, event: str, values: dict[str, Any]) -> None:
         if self._logger is None:
             return
+        if event == "predict_batch":
+            self._progress(
+                self._current_stage or "inference",
+                f"{model} prediction batches",
+                int(values["completed"]),
+                int(values["total"]),
+            )
+            return
         if event == "batch":
             epoch = int(values["epoch"])
             epochs = int(values["epochs"])
@@ -1105,11 +1146,17 @@ class IndicScribePipeline:
             for record in records
             if record.sample_type in {SampleType.PAGE, SampleType.WORD}
         ]
+        cached_source_path: Path | None = None
+        cached_source: np.ndarray | None = None
         self._progress("preprocess", "images", 0, len(eligible))
         for index, record in enumerate(eligible, start=1):
-            source = cv2.imread(str(record.path), cv2.IMREAD_GRAYSCALE)
-            if source is None:
-                raise ValueError(f"Could not decode {record.path}")
+            if record.path != cached_source_path:
+                cached_source = cv2.imread(str(record.path), cv2.IMREAD_GRAYSCALE)
+                if cached_source is None:
+                    raise ValueError(f"Could not decode {record.path}")
+                cached_source_path = record.path
+            assert cached_source is not None
+            source = cached_source
             if record.sample_type is SampleType.WORD and record.bbox is not None:
                 source = crop_region(source, record.bbox, padding=3)
             processed = preprocessor.process_array(source)
@@ -1132,6 +1179,61 @@ class IndicScribePipeline:
                 }
             )
             self._progress("preprocess", "images", index, len(eligible))
+        return images, qualities, transforms, rows
+
+    def _load_preprocessed_cache(
+        self,
+        records: list[CanonicalSample],
+        index_path: Path,
+    ) -> tuple[
+        dict[str, np.ndarray],
+        dict[str, QualityMetrics],
+        dict[str, GeometryTransform],
+        list[dict[str, Any]],
+    ]:
+        frame = pd.read_parquet(index_path)
+        rows = cast(list[dict[str, Any]], frame.to_dict(orient="records"))
+        eligible = {
+            record.sample_id: record
+            for record in records
+            if record.sample_type in {SampleType.PAGE, SampleType.WORD}
+        }
+        if len(rows) != len(eligible):
+            raise ConfigurationError(
+                "Resume preprocessing cache row count does not match the canonical manifest"
+            )
+        images: dict[str, np.ndarray] = {}
+        qualities: dict[str, QualityMetrics] = {}
+        transforms: dict[str, GeometryTransform] = {}
+        self._progress("preprocess", "cached images", 0, len(rows))
+        for index, row in enumerate(rows, start=1):
+            sample_id = str(row["sample_id"])
+            record = eligible.get(sample_id)
+            if record is None:
+                raise ConfigurationError(
+                    "Resume preprocessing cache contains an unknown sample"
+                )
+            output_path = Path(str(row["output_path"]))
+            image = cv2.imread(str(output_path), cv2.IMREAD_GRAYSCALE)
+            if image is None:
+                raise ConfigurationError("Resume preprocessing cache contains a missing image")
+            images[sample_id] = image
+            qualities[sample_id] = QualityMetrics(
+                **{
+                    name: float(row[name])
+                    for name in QualityMetrics.model_fields
+                }
+            )
+            original_width = record.width or image.shape[1]
+            original_height = record.height or image.shape[0]
+            transforms[sample_id] = GeometryTransform(
+                forward=json.loads(str(row["forward_transform"])),
+                inverse=json.loads(str(row["inverse_transform"])),
+                original_size=(original_width, original_height),
+                processed_size=(image.shape[1], image.shape[0]),
+                operations=[],
+            )
+            self._progress("preprocess", "cached images", index, len(rows))
         return images, qualities, transforms, rows
 
     def _analyze_layout(
@@ -1639,16 +1741,30 @@ class IndicScribePipeline:
         labels: list[int] = []
         sample_info: dict[str, tuple[float, float]] = {}
         predictions: list[RecognitionPrediction] = []
+        records_by_model: dict[str, list[CanonicalSample]] = defaultdict(list)
         for record in calibration_records:
-            name = record.script.value if record.script.value in recognizers else "joint"
-            if name not in recognizers:
+            model_name = (
+                record.script.value if record.script.value in recognizers else "joint"
+            )
+            if model_name not in recognizers:
                 raise ConfigurationError(
                     f"No compatible recognizer for calibration script {record.script.value}"
                 )
-            prediction = recognizers[name].predict_batch(
-                [images[record.sample_id]],
-                [record.sample_id],
-            )[0]
+            records_by_model[model_name].append(record)
+        prediction_by_id: dict[str, RecognitionPrediction] = {}
+        for recognizer_name, model_records in records_by_model.items():
+            model_predictions = recognizers[recognizer_name].predict_batch(
+                [images[record.sample_id] for record in model_records],
+                [record.sample_id for record in model_records],
+            )
+            prediction_by_id.update(
+                {
+                    prediction.sample_id: prediction
+                    for prediction in model_predictions
+                }
+            )
+        for record in calibration_records:
+            prediction = prediction_by_id[record.sample_id]
             probability = _relevant_script_probability(
                 script_predictions[record.sample_id],
                 record.script,

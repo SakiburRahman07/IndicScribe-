@@ -167,6 +167,8 @@ class TorchScriptClassifier:
                         "learning_rate": self.learning_rate,
                     },
                 )
+        if self.device.type == "cuda":
+            torch.cuda.empty_cache()
 
     def predict_batch(
         self,
@@ -178,23 +180,48 @@ class TorchScriptClassifier:
             raise ValueError("images and sample_ids must have equal length")
         if not images:
             return []
-        batch = torch.from_numpy(
-            np.stack([_prepare_image(image) for image in images])[:, None, :, :]
-        ).to(self.device)
         self.model.eval()
+        output: list[ScriptPrediction] = []
+        total_batches = (len(images) + self.batch_size - 1) // self.batch_size
         with torch.inference_mode():
-            probabilities = torch.softmax(self.model(batch) / self.temperature, dim=1).cpu().numpy()
-        output = []
-        for sample_id, row in zip(sample_ids, probabilities, strict=True):
-            values = {label: float(value) for label, value in zip(self.classes, row, strict=True)}
-            output.append(
-                ScriptPrediction(
-                    sample_id=sample_id,
-                    probabilities=values,
-                    predicted_script=max(values, key=values.get),  # type: ignore[arg-type]
-                    calibrated=self.temperature != 1.0,
+            for batch_index, start in enumerate(
+                range(0, len(images), self.batch_size),
+                start=1,
+            ):
+                stop = min(start + self.batch_size, len(images))
+                batch = torch.from_numpy(
+                    np.stack([_prepare_image(image) for image in images[start:stop]])[
+                        :, None, :, :
+                    ]
+                ).to(self.device)
+                probabilities = (
+                    torch.softmax(self.model(batch) / self.temperature, dim=1).cpu().numpy()
                 )
-            )
+                for sample_id, row in zip(
+                    sample_ids[start:stop],
+                    probabilities,
+                    strict=True,
+                ):
+                    values = {
+                        label: float(value)
+                        for label, value in zip(self.classes, row, strict=True)
+                    }
+                    output.append(
+                        ScriptPrediction(
+                            sample_id=sample_id,
+                            probabilities=values,
+                            predicted_script=max(values, key=values.get),  # type: ignore[arg-type]
+                            calibrated=self.temperature != 1.0,
+                        )
+                    )
+                if self.progress_callback is not None:
+                    self.progress_callback(
+                        "predict_batch",
+                        {
+                            "completed": batch_index,
+                            "total": total_batches,
+                        },
+                    )
         return output
 
     def fit_temperature(
@@ -205,18 +232,22 @@ class TorchScriptClassifier:
         torch = _torch()
         if not images:
             raise ValueError("Temperature calibration requires samples")
-        batch = torch.from_numpy(
-            np.stack([_prepare_image(image) for image in images])[:, None, :, :]
-        ).to(self.device)
+        self.model.eval()
+        rows: list[Any] = []
+        with torch.inference_mode():
+            for start in range(0, len(images), self.batch_size):
+                batch = torch.from_numpy(
+                    np.stack(
+                        [_prepare_image(image) for image in images[start : start + self.batch_size]]
+                    )[:, None, :, :]
+                ).to(self.device)
+                rows.append(self.model(batch).detach().cpu())
+        logits = torch.cat(rows)
         targets = torch.tensor(
             [self.classes.index(label) for label in labels],
-            device=self.device,
             dtype=torch.long,
         )
-        self.model.eval()
-        with torch.inference_mode():
-            logits = self.model(batch).detach()
-        candidates = torch.linspace(0.5, 3.0, 101, device=self.device)
+        candidates = torch.linspace(0.5, 3.0, 101)
         losses = torch.stack(
             [
                 torch.nn.functional.cross_entropy(logits / candidate, targets)

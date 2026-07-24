@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 from defusedxml.common import DefusedXmlException
 
+import indicscribe.data.adapters as adapters_module
 from indicscribe.config import DataConfig
 from indicscribe.data.adapters import (
     BanglaLekhaIsolatedAdapter,
@@ -152,3 +153,31 @@ def test_unsupported_manifest_format(tmp_path: Path) -> None:
     path.write_text("x", encoding="utf-8")
     with pytest.raises(ConfigurationError, match="Unsupported"):
         GenericManifestAdapter(DataConfig(input_path=path, dataset_id="x", license="test")).ingest()
+
+
+def test_manifest_source_hash_is_computed_once(
+    tmp_path: Path,
+    sample_image: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manifest = tmp_path / "manifest.json"
+    rows = [
+        {**_row(sample_image), "sample_id": "sample-1"},
+        {**_row(sample_image), "sample_id": "sample-2"},
+    ]
+    manifest.write_text(json.dumps(rows), encoding="utf-8")
+    calls = 0
+    original = adapters_module.sha256_file
+
+    def counted(path: Path) -> str:
+        nonlocal calls
+        calls += 1
+        return original(path)
+
+    adapters_module._cached_source_hash.cache_clear()
+    monkeypatch.setattr(adapters_module, "sha256_file", counted)
+    raw, samples, _ = GenericManifestAdapter(
+        DataConfig(input_path=manifest, dataset_id="fixture", license="test")
+    ).ingest()
+    assert len(raw) == len(samples) == 2
+    assert calls == 1
