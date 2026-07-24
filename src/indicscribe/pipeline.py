@@ -849,7 +849,14 @@ class IndicScribePipeline:
                         f"Resume refused: stage {stage!r} has an invalid {category}"
                     )
                 for relative, expected in hashes.items():
-                    artifact = candidate / str(relative)
+                    if category == "input_hashes" and relative == "configured_input":
+                        artifact = self.config.data.input_path
+                        if artifact is None:
+                            raise ConfigurationError(
+                                "Resume refused: configured input is no longer available"
+                            )
+                    else:
+                        artifact = candidate / str(relative)
                     if not artifact.is_file() or sha256_file(artifact) != expected:
                         raise ConfigurationError(
                             f"Resume refused: stage {stage!r} {category} changed at {relative}"

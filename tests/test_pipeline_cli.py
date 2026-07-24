@@ -22,6 +22,9 @@ SYNTHETIC_WARNING = "SYNTHETIC DEMO — NOT A SCIENTIFIC BENCHMARK"
 def completed_demo(tmp_path_factory: pytest.TempPathFactory) -> tuple[IndicScribeConfig, object]:
     root = tmp_path_factory.mktemp("demo")
     config = IndicScribeConfig(seed=1729)
+    configured_input = root / "configured_input.json"
+    configured_input.write_text("[]\n", encoding="utf-8")
+    config.data.input_path = configured_input
     config.output.root = root
     config.output.overlays = True
     config.robustness.degradations = ["gaussian_blur"]
